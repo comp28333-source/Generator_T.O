@@ -20,7 +20,10 @@ data class GenModel(
     val fuelDate: String = LocalDate.now().toString(),
     val fuelVolume: String = "",
     val fuelRate: String = "",
-    val lastRefuelNote: String = ""
+    val lastRefuelNote: String = "",
+    val themeStyle: String = "relief",
+    val isDarkTheme: Boolean = true,
+    val fontScale: Float = 1.0f
 )
 
 enum class AlertLevel { SOON, TODAY, OVERDUE }
@@ -86,8 +89,8 @@ object GenCalc {
     private val ruFmt: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
 
     val MONTHS_FULL = listOf(
-        "Январь", "Февраль", "Март", "Апрель", "Май", "Июнь",
-        "Июль", "Август", "Сентябрь", "Октябрь", "Ноябрь", "Декабрь"
+        "Січень", "Лютий", "Березень", "Квітень", "Травень", "Червень",
+        "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"
     )
 
     fun parseIso(iso: String): LocalDate {
@@ -160,19 +163,19 @@ object GenCalc {
             when {
                 daysLeft != null && daysLeft < 0L -> {
                     remainStatus = ToRemainStatus.DANGER
-                    remainText = "ПРОПУЩЕНО Т/О! (ПРЕВЫШЕНИЕ ${fmtNum(abs(leftHours))} Ч)"
+                    remainText = "ПРОПУЩЕНО Т/О! (ПЕРЕВИЩЕННЯ ${fmtNum(abs(leftHours))} Г)"
                 }
                 daysLeft == 0L || leftHours <= 0.0 -> {
                     remainStatus = ToRemainStatus.WARN
-                    remainText = "СЕГОДНЯ ДЕНЬ Т/О!"
+                    remainText = "СЬОГОДНІ ДЕНЬ Т/О!"
                 }
                 daysLeft != null && daysLeft <= 2L -> {
                     remainStatus = ToRemainStatus.SOON
-                    remainText = "${fmtNum(leftHours)} МОТОЧАСОВ (ОСТАЛОСЬ $daysLeft ДН.)"
+                    remainText = "${fmtNum(leftHours)} МОТОГОДИН (ЗАЛИШИЛОСЬ $daysLeft ДН.)"
                 }
                 else -> {
                     remainStatus = if (leftHours <= 10.0) ToRemainStatus.WARN else ToRemainStatus.OK
-                    remainText = "${fmtNum(leftHours)} МОТОЧАСОВ"
+                    remainText = "${fmtNum(leftHours)} МОТОГОДИН"
                 }
             }
         }
@@ -204,18 +207,18 @@ object GenCalc {
         return when {
             daysLeft == 2L || daysLeft == 1L -> AppAlert(
                 level = AlertLevel.SOON,
-                title = "🔵 СКОРО Т/О (${if (daysLeft == 2L) "ЗА 2 ДНЯ" else "ЗАВТРА"})",
-                body = "До Т/О осталось $daysLeft дн. (остаток ${fmtNum(maxOf(0.0, leftHours))} м/ч). Плановая дата: $dateStr."
+                title = "🔵 СКОРО Т/О (${if (daysLeft == 2L) "ЗА 2 ДНІ" else "ЗАВТРА"})",
+                body = "До Т/О залишилось $daysLeft дн. (залишок ${fmtNum(maxOf(0.0, leftHours))} м/г). Планова дата: $dateStr."
             )
             daysLeft == 0L -> AppAlert(
                 level = AlertLevel.TODAY,
-                title = "🟠 СЕГОДНЯ ДЕНЬ Т/О!",
-                body = "Наступил срок проведения Т/О ($dateStr). Общая наработка: ${String.format(Locale.US, "%.2f", decimalHours)} м/ч."
+                title = "🟠 СЬОГОДНІ ДЕНЬ Т/О!",
+                body = "Настав строк проведення Т/О ($dateStr). Загальне напрацювання: ${String.format(Locale.US, "%.2f", decimalHours)} м/г."
             )
             daysLeft < 0L -> AppAlert(
                 level = AlertLevel.OVERDUE,
-                title = "🔴 ПРОПУЩЕНО Т/О! (ПРОСРОЧКА ${abs(daysLeft)} ДН.)",
-                body = "Т/О нужно было сделать $dateStr. Превышение ресурса: ${fmtNum(abs(leftHours))} м/ч."
+                title = "🔴 ПРОПУЩЕНО Т/О! (ПРОСТРОЧЕННЯ ${abs(daysLeft)} ДН.)",
+                body = "Т/О потрібно було зробити $dateStr. Перевищення ресурсу: ${fmtNum(abs(leftHours))} м/г."
             )
             else -> null
         }
@@ -244,7 +247,7 @@ object GenCalc {
         val rem = round2(volume - fullDays * rate)
         val hasRem = rem > 0.001
 
-        val daysLabel = if (hasRem) "$fullDays ДН. (+ОСТ.)" else "$fullDays ДН."
+        val daysLabel = if (hasRem) "$fullDays ДН. (+ЗАЛ.)" else "$fullDays ДН."
         val endDate = startDate.plusDays(fullDays.toLong())
         val endDateRu = formatRu(endDate)
 
@@ -288,18 +291,18 @@ object GenCalc {
         val fuelAlert = when {
             todayRemaining <= 0.0 -> AppAlert(
                 level = AlertLevel.OVERDUE,
-                title = "🔴 ТОПЛИВО ЗАКОНЧИЛОСЬ!",
-                body = "Расчётный запас топлива исчерпан ($endDateRu). Необходима дозаправка."
+                title = "🔴 ПАЛИВО ЗАКІНЧИЛОСЬ!",
+                body = "Розрахунковий запас палива вичерпано ($endDateRu). Потрібна дозаправка."
             )
             daysUntilEnd <= 0L || todayRemaining < rate -> AppAlert(
                 level = AlertLevel.TODAY,
-                title = "🟠 ТОПЛИВО ЗАКАНЧИВАЕТСЯ!",
-                body = "Остаток на сегодня: ${fmtNum(todayRemaining)} л (при расходе ${fmtNum(rate)} л/сут). Окончание: $endDateRu."
+                title = "🟠 ПАЛИВО ЗАКІНЧУЄТЬСЯ!",
+                body = "Залишок на сьогодні: ${fmtNum(todayRemaining)} л (при витраті ${fmtNum(rate)} л/добу). Закінчення: $endDateRu."
             )
             daysUntilEnd <= 2L -> AppAlert(
                 level = AlertLevel.SOON,
-                title = "🔵 СКОРО ЗАКОНЧИТСЯ ТОПЛИВО",
-                body = "Топлива хватит до $endDateRu (остаток на сегодня: ${fmtNum(todayRemaining)} л)."
+                title = "🔵 СКОРО ЗАКІНЧИТЬСЯ ПАЛИВО",
+                body = "Палива вистачить до $endDateRu (залишок на сьогодні: ${fmtNum(todayRemaining)} л)."
             )
             else -> null
         }

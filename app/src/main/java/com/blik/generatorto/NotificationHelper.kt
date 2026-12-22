@@ -31,10 +31,10 @@ object NotificationHelper {
         if (nm.getNotificationChannel(CHANNEL_TO) == null) {
             val chTo = NotificationChannel(
                 CHANNEL_TO,
-                "Напоминания о Т/О",
+                "Нагадування про Т/О",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Уведомления за 2 дня до Т/О, в день Т/О и при просрочке"
+                description = "Сповіщення за 2 дні до Т/О, у день Т/О та при простроченні"
                 enableVibration(true)
                 enableLights(true)
                 lightColor = Color.CYAN
@@ -44,10 +44,10 @@ object NotificationHelper {
         if (nm.getNotificationChannel(CHANNEL_FUEL) == null) {
             val chFuel = NotificationChannel(
                 CHANNEL_FUEL,
-                "Контроль остатка топлива",
+                "Контроль залишку палива",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Уведомления о скором окончании или исчерпании топлива"
+                description = "Сповіщення про швидке закінчення або вичерпання палива"
                 enableVibration(true)
                 enableLights(true)
                 lightColor = Color.YELLOW
@@ -154,8 +154,8 @@ object NotificationHelper {
                 context = context,
                 channelId = CHANNEL_TO,
                 notifId = NOTIF_ID_TEST,
-                title = "Генератор, Т/О",
-                body = "Уведомления активны. Вы получите напоминание за 2 дня до Т/О, в день Т/О, при просрочке и при окончании топлива.",
+                title = "Генератор, Т.О",
+                body = "Сповіщення активні. Ви отримаєте нагадування за 2 дні до Т/О, у день Т/О, при простроченні та при закінченні палива.",
                 level = AlertLevel.SOON,
                 targetTab = "hours"
             )

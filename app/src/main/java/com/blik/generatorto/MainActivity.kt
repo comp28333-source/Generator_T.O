@@ -6,7 +6,6 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
@@ -48,7 +47,6 @@ class MainActivity : FragmentActivity() {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(GenColors.Bg)
                     .imePadding()
             ) {
                 GeneratorScreen(
