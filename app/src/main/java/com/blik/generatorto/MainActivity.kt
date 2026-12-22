@@ -56,17 +56,13 @@ class MainActivity : FragmentActivity() {
                     hasNotifPerm = hasNotifPermState,
                     onRequestNotifPerm = {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            if (shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) {
-                                requestNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                requestNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            }
+                            requestNotifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
-                            NotificationHelper.openAppNotificationSettings(this)
+                            NotificationHelper.openAppNotificationSettings(this@MainActivity)
                         }
                     },
                     onOpenNotifSettings = {
-                        NotificationHelper.openAppNotificationSettings(this)
+                        NotificationHelper.openAppNotificationSettings(this@MainActivity)
                     }
                 )
             }
