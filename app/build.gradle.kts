@@ -13,9 +13,18 @@ android {
         applicationId = "com.blik.generatorto"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 10100
+        versionName = "1.1.0"
         base.archivesName.set("Генератор, Т.О")
+    }
+
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("debug-fixed.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
     }
 
     buildTypes {
@@ -26,6 +35,7 @@ android {
         }
         debug {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
 

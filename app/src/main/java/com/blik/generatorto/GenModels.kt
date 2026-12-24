@@ -23,16 +23,14 @@ data class GenModel(
     val lastRefuelNote: String = "",
     val themeStyle: String = "relief",
     val isDarkTheme: Boolean = true,
-    val fontScale: Float = 1.0f
+    val fontScale: Float = 1.0f,
+    val toNotifyDays: String = "2",
+    val fuelNotifyDays: String = "2"
 )
 
 enum class AlertLevel { SOON, TODAY, OVERDUE }
 
-data class AppAlert(
-    val level: AlertLevel,
-    val title: String,
-    val body: String
-)
+data class AppAlert(val level: AlertLevel, val title: String, val body: String)
 
 enum class ToRemainStatus { NONE, OK, SOON, WARN, DANGER }
 
@@ -69,6 +67,7 @@ data class FuelResult(
     val todayLabel: String,
     val todayRemaining: Double,
     val rate: Double,
+    val warnDays: Int,
     val rows: List<FuelRow>,
     val totalRows: Int,
     val todayRowIndex: Int,
@@ -93,24 +92,9 @@ object GenCalc {
         "Липень", "Серпень", "Вересень", "Жовтень", "Листопад", "Грудень"
     )
 
-    fun parseIso(iso: String): LocalDate {
-        return try {
-            LocalDate.parse(iso)
-        } catch (_: Exception) {
-            LocalDate.now()
-        }
-    }
-
-    fun formatRu(iso: String): String {
-        return try {
-            LocalDate.parse(iso).format(ruFmt)
-        } catch (_: Exception) {
-            "--.--.----"
-        }
-    }
-
+    fun parseIso(iso: String): LocalDate = try { LocalDate.parse(iso) } catch (_: Exception) { LocalDate.now() }
+    fun formatRu(iso: String): String = try { LocalDate.parse(iso).format(ruFmt) } catch (_: Exception) { "--.--.----" }
     fun formatRu(date: LocalDate): String = date.format(ruFmt)
-
     fun round2(value: Double): Double = round(value * 100.0) / 100.0
 
     fun fmtNum(n: Double): String {
@@ -119,9 +103,8 @@ object GenCalc {
         return if (r % 1.0 == 0.0) r.toLong().toString() else r.toString()
     }
 
-    fun parseDoubleSafe(s: String): Double {
-        return s.trim().replace(',', '.').toDoubleOrNull() ?: Double.NaN
-    }
+    fun parseDoubleSafe(s: String): Double = s.trim().replace(',', '.').toDoubleOrNull() ?: Double.NaN
+    fun parseNotifyDays(raw: String, fallback: Int = 2): Int = (raw.trim().toIntOrNull() ?: fallback).coerceIn(0, 365)
 
     fun computeHours(model: GenModel, today: LocalDate = LocalDate.now()): HoursResult {
         val toDate = parseIso(model.toDate)
@@ -130,17 +113,13 @@ object GenCalc {
         val dailyMins = (h * 60 + m).toLong()
         val intervalRaw = parseDoubleSafe(model.toInterval)
         val intervalHours = if (intervalRaw.isFinite() && intervalRaw > 0.0) intervalRaw else 0.0
+        val notifyDays = parseNotifyDays(model.toNotifyDays, 2).toLong()
 
         val daysPassed = ChronoUnit.DAYS.between(toDate, today).coerceAtLeast(0L)
         val totalMins = daysPassed * dailyMins
-        val totalH = totalMins / 60L
-        val totalM = totalMins % 60L
         val decimalHours = totalMins / 60.0
-
         val contDays = totalMins / 1440L
         val contRem = totalMins % 1440L
-        val contH = contRem / 60L
-        val contM = contRem % 60L
 
         var nextToStr = "—"
         var remainText: String? = null
@@ -150,18 +129,15 @@ object GenCalc {
         if (intervalHours > 0.0) {
             val leftHours = intervalHours - decimalHours
             var daysLeft: Long? = null
-
             if (dailyMins > 0L) {
-                val dailyHours = dailyMins / 60.0
-                val daysForTo = ceil(intervalHours / dailyHours).toLong()
+                val daysForTo = ceil(intervalHours / (dailyMins / 60.0)).toLong()
                 val nextToDate = toDate.plusDays(daysForTo)
                 nextToStr = formatRu(nextToDate)
                 daysLeft = ChronoUnit.DAYS.between(today, nextToDate)
-                alert = computeToAlert(daysLeft, leftHours, decimalHours, nextToDate)
+                alert = computeToAlert(daysLeft, leftHours, decimalHours, nextToDate, notifyDays)
             }
-
             when {
-                daysLeft != null && daysLeft < 0L -> {
+                daysLeft != null && (daysLeft < 0L || leftHours < 0.0) -> {
                     remainStatus = ToRemainStatus.DANGER
                     remainText = "ПРОПУЩЕНО Т/О! (ПЕРЕВИЩЕННЯ ${fmtNum(abs(leftHours))} Г)"
                 }
@@ -169,56 +145,40 @@ object GenCalc {
                     remainStatus = ToRemainStatus.WARN
                     remainText = "СЬОГОДНІ ДЕНЬ Т/О!"
                 }
-                daysLeft != null && daysLeft <= 2L -> {
-                    remainStatus = ToRemainStatus.SOON
+                daysLeft != null && daysLeft <= notifyDays -> {
+                    remainStatus = ToRemainStatus.WARN
                     remainText = "${fmtNum(leftHours)} МОТОГОДИН (ЗАЛИШИЛОСЬ $daysLeft ДН.)"
                 }
                 else -> {
-                    remainStatus = if (leftHours <= 10.0) ToRemainStatus.WARN else ToRemainStatus.OK
+                    remainStatus = ToRemainStatus.OK
                     remainText = "${fmtNum(leftHours)} МОТОГОДИН"
                 }
             }
         }
-
         return HoursResult(
-            toDateRu = formatRu(toDate),
-            daysPassed = daysPassed,
-            totalH = totalH,
-            totalM = totalM,
-            decimalHours = decimalHours,
-            contDays = contDays,
-            contH = contH,
-            contM = contM,
-            intervalHours = intervalHours,
-            remainText = remainText,
-            remainStatus = remainStatus,
-            nextToStr = nextToStr,
-            alert = alert
+            formatRu(toDate), daysPassed, totalMins / 60L, totalMins % 60L,
+            decimalHours, contDays, contRem / 60L, contRem % 60L,
+            intervalHours, remainText, remainStatus, nextToStr, alert
         )
     }
 
-    private fun computeToAlert(
-        daysLeft: Long,
-        leftHours: Double,
-        decimalHours: Double,
-        nextToDate: LocalDate
-    ): AppAlert? {
+    private fun computeToAlert(daysLeft: Long, leftHours: Double, decimalHours: Double, nextToDate: LocalDate, notifyDays: Long): AppAlert? {
         val dateStr = formatRu(nextToDate)
         return when {
-            daysLeft == 2L || daysLeft == 1L -> AppAlert(
-                level = AlertLevel.SOON,
-                title = "🔵 СКОРО Т/О (${if (daysLeft == 2L) "ЗА 2 ДНІ" else "ЗАВТРА"})",
-                body = "До Т/О залишилось $daysLeft дн. (залишок ${fmtNum(maxOf(0.0, leftHours))} м/г). Планова дата: $dateStr."
+            daysLeft < 0L || leftHours < 0.0 -> AppAlert(
+                AlertLevel.OVERDUE,
+                "🔴 ПРОПУЩЕНО Т/О! (ПРОСТРОЧЕННЯ ${abs(daysLeft)} ДН.)",
+                "Т/О потрібно було зробити $dateStr. Перевищення ресурсу: ${fmtNum(abs(leftHours))} м/г."
             )
-            daysLeft == 0L -> AppAlert(
-                level = AlertLevel.TODAY,
-                title = "🟠 СЬОГОДНІ ДЕНЬ Т/О!",
-                body = "Настав строк проведення Т/О ($dateStr). Загальне напрацювання: ${String.format(Locale.US, "%.2f", decimalHours)} м/г."
+            daysLeft == 0L || leftHours <= 0.0 -> AppAlert(
+                AlertLevel.TODAY,
+                "🟠 СЬОГОДНІ ДЕНЬ Т/О!",
+                "Настав строк проведення Т/О ($dateStr). Загальне напрацювання: ${String.format(Locale.US, "%.2f", decimalHours)} м/г."
             )
-            daysLeft < 0L -> AppAlert(
-                level = AlertLevel.OVERDUE,
-                title = "🔴 ПРОПУЩЕНО Т/О! (ПРОСТРОЧЕННЯ ${abs(daysLeft)} ДН.)",
-                body = "Т/О потрібно було зробити $dateStr. Перевищення ресурсу: ${fmtNum(abs(leftHours))} м/г."
+            daysLeft <= notifyDays -> AppAlert(
+                AlertLevel.TODAY,
+                "🟠 НА ПІДХОДІ Т/О (${if (daysLeft == 1L) "ЗАВТРА" else "ЗА $daysLeft ДН."})",
+                "До Т/О залишилось $daysLeft дн. (залишок ${fmtNum(maxOf(0.0, leftHours))} м/г). Планова дата: $dateStr."
             )
             else -> null
         }
@@ -227,45 +187,23 @@ object GenCalc {
     fun computeFuel(model: GenModel, today: LocalDate = LocalDate.now()): FuelResult {
         val volume = parseDoubleSafe(model.fuelVolume)
         val rate = parseDoubleSafe(model.fuelRate)
+        val warnDays = parseNotifyDays(model.fuelNotifyDays, 2)
         if (!volume.isFinite() || volume <= 0.0 || !rate.isFinite() || rate <= 0.0) {
-            return FuelResult(
-                isValid = false,
-                daysLabel = "—",
-                endDateRu = "—",
-                todayLabel = "—",
-                todayRemaining = 0.0,
-                rate = 0.0,
-                rows = emptyList(),
-                totalRows = 0,
-                todayRowIndex = -1,
-                alert = null
-            )
+            return FuelResult(false, "—", "—", "—", 0.0, 0.0, warnDays, emptyList(), 0, -1, null)
         }
-
         val startDate = parseIso(model.fuelDate)
         val fullDays = floor(volume / rate).toInt()
-        val rem = round2(volume - fullDays * rate)
-        val hasRem = rem > 0.001
-
+        val hasRem = round2(volume - fullDays * rate) > 0.001
         val daysLabel = if (hasRem) "$fullDays ДН. (+ЗАЛ.)" else "$fullDays ДН."
-        val endDate = startDate.plusDays(fullDays.toLong())
-        val endDateRu = formatRu(endDate)
-
+        val endDateRu = formatRu(startDate.plusDays(fullDays.toLong()))
         val totalRows = if (hasRem) fullDays + 1 else fullDays
         val maxRows = minOf(totalRows, 730)
 
         val diffFromStart = ChronoUnit.DAYS.between(startDate, today)
-        val todayRemaining = if (diffFromStart < 0L) {
-            volume
-        } else {
-            maxOf(0.0, round2(volume - (diffFromStart + 1) * rate))
-        }
-        val todayLabel = "${fmtNum(todayRemaining)} Л"
-
+        val todayRemaining = if (diffFromStart < 0L) volume else maxOf(0.0, round2(volume - (diffFromStart + 1) * rate))
         val rows = ArrayList<FuelRow>(maxRows)
         var cur = volume
         var todayIdx = -1
-
         for (i in 0 until maxRows) {
             val rowDate = startDate.plusDays(i.toLong())
             val isToday = rowDate == today
@@ -274,51 +212,26 @@ object GenCalc {
             val spend = minOf(startVol, rate)
             val endVol = maxOf(0.0, round2(startVol - spend))
             cur = endVol
-            rows.add(
-                FuelRow(
-                    index = i + 1,
-                    dateIso = rowDate.toString(),
-                    dateRu = formatRu(rowDate),
-                    isToday = isToday,
-                    startVol = startVol,
-                    spend = spend,
-                    endVol = endVol
-                )
-            )
+            rows.add(FuelRow(i + 1, rowDate.toString(), formatRu(rowDate), isToday, startVol, spend, endVol))
         }
 
-        val daysUntilEnd = ChronoUnit.DAYS.between(today, endDate)
+        val daysLeftApprox = ceil(todayRemaining / rate).toInt()
         val fuelAlert = when {
             todayRemaining <= 0.0 -> AppAlert(
-                level = AlertLevel.OVERDUE,
-                title = "🔴 ПАЛИВО ЗАКІНЧИЛОСЬ!",
-                body = "Розрахунковий запас палива вичерпано ($endDateRu). Потрібна дозаправка."
+                AlertLevel.OVERDUE, "🔴 ПАЛИВО ЗАКІНЧИЛОСЬ!",
+                "Розрахунковий запас палива вичерпано ($endDateRu). Потрібна дозаправка."
             )
-            daysUntilEnd <= 0L || todayRemaining < rate -> AppAlert(
-                level = AlertLevel.TODAY,
-                title = "🟠 ПАЛИВО ЗАКІНЧУЄТЬСЯ!",
-                body = "Залишок на сьогодні: ${fmtNum(todayRemaining)} л (при витраті ${fmtNum(rate)} л/добу). Закінчення: $endDateRu."
+            todayRemaining <= rate -> AppAlert(
+                AlertLevel.OVERDUE, "🔴 КРИТИЧНИЙ ЗАЛИШОК ПАЛИВА (≤ 1 ДНЯ)!",
+                "Залишок на сьогодні: ${fmtNum(todayRemaining)} л (при витраті ${fmtNum(rate)} л/добу). Потрібна термінова дозаправка!"
             )
-            daysUntilEnd <= 2L -> AppAlert(
-                level = AlertLevel.SOON,
-                title = "🔵 СКОРО ЗАКІНЧИТЬСЯ ПАЛИВО",
-                body = "Палива вистачить до $endDateRu (залишок на сьогодні: ${fmtNum(todayRemaining)} л)."
+            warnDays > 0 && todayRemaining <= rate * warnDays -> AppAlert(
+                AlertLevel.TODAY, "🟠 ЗАКІНЧУЄТЬСЯ ПАЛИВО (НА $daysLeftApprox ДН.)",
+                "Залишок на сьогодні: ${fmtNum(todayRemaining)} л (при витраті ${fmtNum(rate)} л/добу). Закінчення: $endDateRu."
             )
             else -> null
         }
-
-        return FuelResult(
-            isValid = true,
-            daysLabel = daysLabel,
-            endDateRu = endDateRu,
-            todayLabel = todayLabel,
-            todayRemaining = todayRemaining,
-            rate = rate,
-            rows = rows,
-            totalRows = totalRows,
-            todayRowIndex = todayIdx,
-            alert = fuelAlert
-        )
+        return FuelResult(true, daysLabel, endDateRu, "${fmtNum(todayRemaining)} Л", todayRemaining, rate, warnDays, rows, totalRows, todayIdx, fuelAlert)
     }
 
     fun getTodayFuelSnapshot(model: GenModel, today: LocalDate = LocalDate.now()): FuelSnapshot {
@@ -326,17 +239,13 @@ object GenCalc {
         val rateRaw = parseDoubleSafe(model.fuelRate)
         val volume = if (volRaw.isFinite() && volRaw > 0.0) volRaw else 0.0
         val rate = if (rateRaw.isFinite() && rateRaw > 0.0) rateRaw else 0.0
-        val startDate = parseIso(model.fuelDate)
-        val diffDays = ChronoUnit.DAYS.between(startDate, today)
-
+        val diffDays = ChronoUnit.DAYS.between(parseIso(model.fuelDate), today)
         return if (diffDays < 0L) {
             FuelSnapshot(today.toString(), volume, rate, volume, volume)
         } else {
-            val spentBeforeToday = diffDays * rate
-            val todayStart = maxOf(0.0, round2(volume - spentBeforeToday))
+            val todayStart = maxOf(0.0, round2(volume - diffDays * rate))
             val todaySpend = if (rate > 0.0) minOf(todayStart, rate) else 0.0
-            val todayEnd = maxOf(0.0, round2(todayStart - todaySpend))
-            FuelSnapshot(today.toString(), volume, rate, todayStart, todayEnd)
+            FuelSnapshot(today.toString(), volume, rate, todayStart, maxOf(0.0, round2(todayStart - todaySpend)))
         }
     }
 }

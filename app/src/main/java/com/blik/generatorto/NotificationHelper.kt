@@ -29,28 +29,20 @@ object NotificationHelper {
     fun ensureChannels(context: Context) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (nm.getNotificationChannel(CHANNEL_TO) == null) {
-            val chTo = NotificationChannel(
-                CHANNEL_TO,
-                "Нагадування про Т/О",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Сповіщення за 2 дні до Т/О, у день Т/О та при простроченні"
+            val chTo = NotificationChannel(CHANNEL_TO, "Нагадування про Т/О", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Сповіщення про наближення, день Т/О та прострочення"
                 enableVibration(true)
                 enableLights(true)
-                lightColor = Color.CYAN
+                lightColor = Color.rgb(245, 158, 11)
             }
             nm.createNotificationChannel(chTo)
         }
         if (nm.getNotificationChannel(CHANNEL_FUEL) == null) {
-            val chFuel = NotificationChannel(
-                CHANNEL_FUEL,
-                "Контроль залишку палива",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Сповіщення про швидке закінчення або вичерпання палива"
+            val chFuel = NotificationChannel(CHANNEL_FUEL, "Контроль залишку палива", NotificationManager.IMPORTANCE_HIGH).apply {
+                description = "Сповіщення про закінчення та критичний залишок палива"
                 enableVibration(true)
                 enableLights(true)
-                lightColor = Color.YELLOW
+                lightColor = Color.rgb(239, 68, 68)
             }
             nm.createNotificationChannel(chFuel)
         }
@@ -60,13 +52,8 @@ object NotificationHelper {
         val systemEnabled = NotificationManagerCompat.from(context).areNotificationsEnabled()
         if (!systemEnabled) return false
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-        } else {
-            true
-        }
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        } else true
     }
 
     fun openAppNotificationSettings(context: Context) {
@@ -74,120 +61,77 @@ object NotificationHelper {
             putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
-        try {
-            context.startActivity(intent)
-        } catch (_: Exception) {}
+        try { context.startActivity(intent) } catch (_: Exception) {}
     }
 
     fun schedulePeriodicCheck(context: Context) {
         val am = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-        val intent = Intent(context, ToFuelAlarmReceiver::class.java)
         val pi = PendingIntent.getBroadcast(
-            context,
-            ALARM_REQ_CODE,
-            intent,
+            context, ALARM_REQ_CODE,
+            Intent(context, ToFuelAlarmReceiver::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val firstTrigger = System.currentTimeMillis() + 60_000L
-        am.setInexactRepeating(
-            AlarmManager.RTC_WAKEUP,
-            firstTrigger,
-            AlarmManager.INTERVAL_HALF_DAY,
-            pi
-        )
+        am.setInexactRepeating(AlarmManager.RTC_WAKEUP, System.currentTimeMillis() + 60_000L, AlarmManager.INTERVAL_HALF_DAY, pi)
     }
 
     fun checkAndNotify(context: Context, force: Boolean = false): Boolean {
         ensureChannels(context)
         if (!hasNotificationPermission(context)) return false
-
         val model = GenStorage.loadModel(context)
         val today = LocalDate.now()
         val todayIso = today.toString()
         var sentAny = false
 
-        val hoursRes = GenCalc.computeHours(model, today)
-        hoursRes.alert?.let { alert ->
+        GenCalc.computeHours(model, today).alert?.let { alert ->
             val key = "$todayIso:${alert.level}:${alert.title}"
             if (force || GenStorage.shouldSendToNotif(context, key)) {
-                showShadeNotification(
-                    context = context,
-                    channelId = CHANNEL_TO,
-                    notifId = NOTIF_ID_TO,
-                    title = alert.title,
-                    body = alert.body,
-                    level = alert.level,
-                    targetTab = "hours"
-                )
+                showShadeNotification(context, CHANNEL_TO, NOTIF_ID_TO, alert.title, alert.body, alert.level, "hours")
                 GenStorage.markToNotifSent(context, key)
                 sentAny = true
             }
         }
 
-        val fuelRes = GenCalc.computeFuel(model, today)
-        fuelRes.alert?.let { alert ->
+        GenCalc.computeFuel(model, today).alert?.let { alert ->
             val key = "$todayIso:${alert.level}:${alert.title}"
             if (force || GenStorage.shouldSendFuelNotif(context, key)) {
-                showShadeNotification(
-                    context = context,
-                    channelId = CHANNEL_FUEL,
-                    notifId = NOTIF_ID_FUEL,
-                    title = alert.title,
-                    body = alert.body,
-                    level = alert.level,
-                    targetTab = "fuel"
-                )
+                showShadeNotification(context, CHANNEL_FUEL, NOTIF_ID_FUEL, alert.title, alert.body, alert.level, "fuel")
                 GenStorage.markFuelNotifSent(context, key)
                 sentAny = true
             }
         }
-
         return sentAny
     }
 
     fun sendTestOrCurrentNotifications(context: Context) {
         ensureChannels(context)
         if (!hasNotificationPermission(context)) return
-        val sent = checkAndNotify(context, force = true)
-        if (!sent) {
+        if (!checkAndNotify(context, force = true)) {
+            val model = GenStorage.loadModel(context)
+            val toD = GenCalc.parseNotifyDays(model.toNotifyDays, 2)
+            val fuelD = GenCalc.parseNotifyDays(model.fuelNotifyDays, 2)
             showShadeNotification(
-                context = context,
-                channelId = CHANNEL_TO,
-                notifId = NOTIF_ID_TEST,
-                title = "Генератор, Т.О",
-                body = "Сповіщення активні. Ви отримаєте нагадування за 2 дні до Т/О, у день Т/О, при простроченні та при закінченні палива.",
-                level = AlertLevel.SOON,
-                targetTab = "hours"
+                context, CHANNEL_TO, NOTIF_ID_TEST,
+                "Генератор, Т.О",
+                "Сповіщення активні. Т/О: за $toD дн.; Паливо: за $fuelD дн. (критично при ≤ 1 дні).",
+                AlertLevel.TODAY, "hours"
             )
         }
     }
 
     private fun showShadeNotification(
-        context: Context,
-        channelId: String,
-        notifId: Int,
-        title: String,
-        body: String,
-        level: AlertLevel,
-        targetTab: String
+        context: Context, channelId: String, notifId: Int,
+        title: String, body: String, level: AlertLevel, targetTab: String
     ) {
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_TARGET_TAB, targetTab)
         }
-        val pi = PendingIntent.getActivity(
-            context,
-            notifId,
-            openIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
+        val pi = PendingIntent.getActivity(context, notifId, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val accentColor = when (level) {
             AlertLevel.SOON -> Color.parseColor("#38BDF8")
             AlertLevel.TODAY -> Color.parseColor("#F59E0B")
             AlertLevel.OVERDUE -> Color.parseColor("#EF4444")
         }
-
         val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.drawable.ic_notif)
             .setContentTitle(title)
@@ -198,10 +142,7 @@ object NotificationHelper {
             .setAutoCancel(true)
             .setOnlyAlertOnce(false)
             .setContentIntent(pi)
-
-        try {
-            NotificationManagerCompat.from(context).notify(notifId, builder.build())
-        } catch (_: SecurityException) {}
+        try { NotificationManagerCompat.from(context).notify(notifId, builder.build()) } catch (_: SecurityException) {}
     }
 }
 
