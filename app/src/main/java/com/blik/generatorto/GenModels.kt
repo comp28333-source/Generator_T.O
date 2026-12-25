@@ -137,17 +137,17 @@ object GenCalc {
                 alert = computeToAlert(daysLeft, leftHours, decimalHours, nextToDate, notifyDays)
             }
             when {
-                daysLeft != null && (daysLeft < 0L || leftHours < 0.0) -> {
+                daysLeft != null && daysLeft < 0L -> {
                     remainStatus = ToRemainStatus.DANGER
                     remainText = "ПРОПУЩЕНО Т/О! (ПЕРЕВИЩЕННЯ ${fmtNum(abs(leftHours))} Г)"
                 }
-                daysLeft == 0L || leftHours <= 0.0 -> {
+                daysLeft == 0L || (daysLeft == null && leftHours <= 0.0) -> {
                     remainStatus = ToRemainStatus.WARN
-                    remainText = "СЬОГОДНІ ДЕНЬ Т/О!"
+                    remainText = "СЬОГОДНІ Т/О, НЕ ЗАБУДЬТЕ!"
                 }
                 daysLeft != null && daysLeft <= notifyDays -> {
                     remainStatus = ToRemainStatus.WARN
-                    remainText = "${fmtNum(leftHours)} МОТОГОДИН (ЗАЛИШИЛОСЬ $daysLeft ДН.)"
+                    remainText = "${fmtNum(maxOf(0.0, leftHours))} МОТОГОДИН (ЗАЛИШИЛОСЬ $daysLeft ДН.)"
                 }
                 else -> {
                     remainStatus = ToRemainStatus.OK
@@ -165,15 +165,15 @@ object GenCalc {
     private fun computeToAlert(daysLeft: Long, leftHours: Double, decimalHours: Double, nextToDate: LocalDate, notifyDays: Long): AppAlert? {
         val dateStr = formatRu(nextToDate)
         return when {
-            daysLeft < 0L || leftHours < 0.0 -> AppAlert(
+            daysLeft < 0L -> AppAlert(
                 AlertLevel.OVERDUE,
                 "🔴 ПРОПУЩЕНО Т/О! (ПРОСТРОЧЕННЯ ${abs(daysLeft)} ДН.)",
                 "Т/О потрібно було зробити $dateStr. Перевищення ресурсу: ${fmtNum(abs(leftHours))} м/г."
             )
-            daysLeft == 0L || leftHours <= 0.0 -> AppAlert(
+            daysLeft == 0L -> AppAlert(
                 AlertLevel.TODAY,
-                "🟠 СЬОГОДНІ ДЕНЬ Т/О!",
-                "Настав строк проведення Т/О ($dateStr). Загальне напрацювання: ${String.format(Locale.US, "%.2f", decimalHours)} м/г."
+                "🟠 СЬОГОДНІ Т/О, НЕ ЗАБУДЬТЕ!",
+                "Настав день проведення Т/О ($dateStr). Загальне напрацювання: ${String.format(Locale.US, "%.2f", decimalHours)} м/г."
             )
             daysLeft <= notifyDays -> AppAlert(
                 AlertLevel.TODAY,
@@ -200,6 +200,7 @@ object GenCalc {
         val maxRows = minOf(totalRows, 730)
 
         val diffFromStart = ChronoUnit.DAYS.between(startDate, today)
+        val todayStart = if (diffFromStart < 0L) volume else maxOf(0.0, round2(volume - diffFromStart * rate))
         val todayRemaining = if (diffFromStart < 0L) volume else maxOf(0.0, round2(volume - (diffFromStart + 1) * rate))
         val rows = ArrayList<FuelRow>(maxRows)
         var cur = volume
@@ -217,16 +218,19 @@ object GenCalc {
 
         val daysLeftApprox = ceil(todayRemaining / rate).toInt()
         val fuelAlert = when {
-            todayRemaining <= 0.0 -> AppAlert(
-                AlertLevel.OVERDUE, "🔴 ПАЛИВО ЗАКІНЧИЛОСЬ!",
-                "Розрахунковий запас палива вичерпано ($endDateRu). Потрібна дозаправка."
+            diffFromStart >= 0L && todayStart <= 0.0 -> AppAlert(
+                AlertLevel.OVERDUE,
+                "🔴 ПАЛИВО ЗАКІНЧИЛОСЬ!",
+                "Запас палива вичерпано ще $endDateRu. Потрібна термінова дозаправка!"
             )
-            todayRemaining <= rate -> AppAlert(
-                AlertLevel.OVERDUE, "🔴 КРИТИЧНИЙ ЗАЛИШОК ПАЛИВА (≤ 1 ДНЯ)!",
-                "Залишок на сьогодні: ${fmtNum(todayRemaining)} л (при витраті ${fmtNum(rate)} л/добу). Потрібна термінова дозаправка!"
+            todayRemaining <= 0.0 -> AppAlert(
+                AlertLevel.TODAY,
+                "🟠 СЬОГОДНІ ЗАКІНЧУЄТЬСЯ ПАЛИВО, НЕ ЗАБУДЬТЕ ДОЗАПРАВИТИ!",
+                "Залишок на початок дня: ${fmtNum(todayStart)} л (витрата ${fmtNum(rate)} л/добу). На кінець дня палива не залишиться."
             )
             warnDays > 0 && todayRemaining <= rate * warnDays -> AppAlert(
-                AlertLevel.TODAY, "🟠 ЗАКІНЧУЄТЬСЯ ПАЛИВО (НА $daysLeftApprox ДН.)",
+                AlertLevel.TODAY,
+                "🟠 ЗАКІНЧУЄТЬСЯ ПАЛИВО (НА $daysLeftApprox ДН.)",
                 "Залишок на сьогодні: ${fmtNum(todayRemaining)} л (при витраті ${fmtNum(rate)} л/добу). Закінчення: $endDateRu."
             )
             else -> null
